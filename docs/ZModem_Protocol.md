@@ -24,6 +24,10 @@ To illustrate the progression and trade-offs, Table 1 compares Xmodem, Ymodem, a
 | Hex framing | No | No | Yes (for non–8-bit clean links) |
 | Initiation delay | ~10 seconds typical | Similar to Xmodem | Immediate transfer start | 
 
+## CRC
+
+ZModem uses a 16-bit CRC (CRC16) to verify data integrity by default. The receiver can request 32-bit CRC (CRC32) by negotiating the CANFC32 capability flag.
+
 ## Frame Architecture and Header Formats
 
 A Zmodem frame begins with a header that specifies the frame type and four bytes of position/flag fields (P0–P3 or F0–F3). The header is followed by zero or more data subpackets. Zmodem uses three header formats: binary with 16-bit CRC, binary with 32-bit CRC, and hex. The receiver supports all three; the sender chooses binary or hex depending on link characteristics and the nature of the transaction.[^1][^2][^4]
