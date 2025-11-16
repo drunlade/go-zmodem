@@ -1,34 +1,5 @@
 # Zmodem File Transfer Protocol: Comprehensive Technical Specification and Implementation Guide
 
-## Executive Summary and Scope
-
-Zmodem is a second-generation, streaming file transfer protocol designed to deliver high throughput and robust error recovery over serial links and terminal sessions. Unlike its predecessors Xmodem and Ymodem, Zmodem employs variable-length frames, a transparent link-escape mechanism, and continuous streaming with intelligent windowing and interrupt handling. These architectural choices enable it to operate efficiently in the presence of link delays and transient errors, while retaining compatibility with systems constrained by XON/XOFF flow control and non–8-bit-clean environments through an alternative hex-encoded framing mode.
-
-This report provides a rigorous, implementation-focused specification of Zmodem. It covers protocol history and lineage, detailed frame structures (binary and hex headers), link-escape encoding (ZDLE), data subpacket formats, session flows and state machines, CRC selection and computation, file metadata encoding, SSH integration considerations (including zssh), and error handling and recovery mechanisms. It concludes with security, compatibility, and debugging guidance.
-
-Methodology and sources: This specification synthesizes and codifies the canonical descriptions of Zmodem by Chuck Forsberg and subsequent implementer documentation. It relies primarily on the original protocol description, practical implementer notes, and CRC standards to ensure byte-level accuracy and correct integration into modern systems and toolchains.[^1][^2][^4][^7][^8]
-
-Information gaps acknowledged: The protocol has no modern IETF RFC. Some legacy frame types (e.g., ZRSID) are rarely referenced in surviving primary sources. A canonical list of ESCCTL escape rules across all variants is inconsistent across implementers. The formal mapping of Zmodem frames into SSH channel data is not standardized beyond what implementers document. Where such gaps exist, this report uses widely accepted interpretations from implementer documentation and source-derived definitions.[^2][^4]
-
-
-
-## Protocol Overview and History
-
-Zmodem was created by Chuck Forsberg in 1986 to address the throughput and robustness limitations of the then-dominant Xmodem and Ymodem protocols. Its design optimized for file transfers across buffered modems, timesharing systems, and packet-switched networks, where line hits and reverse-channel latency degrade performance of stop-and-wait protocols. Zmodem introduced continuous streaming (using the file as a window), rapid error recovery through resume points, and transparent handling of binary data via link escaping.[^1][^2][^15]
-
-Compared to Xmodem and Ymodem, Zmodem eliminated the fixed 128- or 1024-byte block structure in favor of frames composed of a header followed by zero or more variable-length data subpackets. It added management features (such as conversion options, resume support, and batch transfers), security measures (challenge-response), and an optional 32-bit frame check sequence for stronger error detection.[^1][^2]
-
-Today, Zmodem remains in active use within terminal emulation software and SSH-based tools. Many terminal clients and server-side hosts support rz/sz for interactive file transfers within established sessions, and several vendors document Zmodem as an integrated feature.[^12][^13][^14]
-
-### Lineage and Design Goals
-
-Zmodem built directly on the concepts pioneered by Xmodem (and its 1K variant) and Ymodem (which introduced batch transfers), but departed sharply from their monolithic, block-by-block behavior. Its primary goals were:
-
-- Streaming performance over lossy or delayed channels by continuously transmitting data unless interrupted by the receiver.
-- Rapid error recovery by resuming from the last confirmed good file offset.
-- Data transparency and robust operation over links that are not fully 8-bit clean, through a choice of binary or hex headers.
-- Strong integrity protection via CRC (16-bit by default; optional 32-bit) and optional challenge-response to deter hostile or spurious commands.[^1][^2]
-
 ### Operational Modes and Capabilities
 
 Zmodem operates in two broad classes of channels:
@@ -52,12 +23,6 @@ To illustrate the progression and trade-offs, Table 1 compares Xmodem, Ymodem, a
 | Transparency | Basic | Basic | ZDLE link escaping |
 | Hex framing | No | No | Yes (for non–8-bit clean links) |
 | Initiation delay | ~10 seconds typical | Similar to Xmodem | Immediate transfer start | 
-
-Table 1. Protocol comparison across Xmodem, Ymodem, and Zmodem (attributes summarized from protocol descriptions and implementer documentation).[^1][^2][^16]
-
-The takeaway is that Zmodem’s streaming and transparency features, together with flexible initiation and resume capabilities, provide robust performance under real-world link conditions that include buffering, flow control, and intermittent errors.
-
-
 
 ## Frame Architecture and Header Formats
 
@@ -114,8 +79,6 @@ To make the header structures concrete, Table 2 summarizes the three header form
 Table 2. Header format comparison across ZBIN, ZBIN32, and ZHEX.[^1][^2][^4]
 
 The implementer must ensure that the receiver tolerates hex headers even when binary is preferred, and that hex headers are used for key control exchanges on constrained links. The trailer on hex headers is not protected by the CRC but aids debugging and flow control.
-
-
 
 ## Frame Types and Payloads
 
@@ -192,8 +155,6 @@ ZEOF reports the final offset and should match the receiver’s file cursor; mis
 
 The sender terminates a session by sending ZFIN; the receiver responds in kind. The sender then transmits “OO” (Over and Out) and exits; the receiver waits briefly for “O” characters before exiting. ZABORT is used by the receiver to terminate a batch; the sender then initiates the ZFIN sequence.[^1][^2]
 
-
-
 ## Byte-Level Specifications and CRC
 
 This section consolidates the precise byte sequences for the three header formats and describes ZDLE escaping and CRC computation in detail.
@@ -254,8 +215,6 @@ Table 5. CRC parameters and usage in Zmodem. The 16-bit polynomial and parameter
 
 Implementation note: Because Zmodem transmits CRC high byte first, implementers must ensure consistent big-endian ordering of the CRC word on the wire for the 16-bit case.[^7]
 
-
-
 ## Endianness and Data Format
 
 File positions and lengths (e.g., in ZRPOS, ZDATA, ZEOF) are encoded little-endian across P0–P3, with P0 as the least significant byte. Most numeric multi-byte fields in headers (including offsets) follow this convention, while the CRC itself is transmitted high byte first for the 16-bit case.[^1][^4]
@@ -293,11 +252,9 @@ Table 6. ZFILE payload fields and encodings; per protocol and implementer descri
 
 End-to-end, the sender should prefer ZCBIN for binary files and avoid conversions that may corrupt data. The receiver’s options override sender options where conflicts arise; ZCBIN inhibits conversion unconditionally.[^1]
 
-
-
 ## Session Flow and State Machine
 
-Zmodem’s session can be understood as a state machine with transitions triggered by frames and errors. The sender and receiver maintain state, including the current file offset, capabilities, and windowing strategy.
+Zmodem's session can be understood as a state machine with transitions triggered by frames and errors. The sender and receiver maintain state, including the current file offset, capabilities, and windowing strategy.
 
 ### Initiation
 
@@ -333,8 +290,6 @@ To connect sender and receiver perspectives, Table 7 outlines the primary states
 
 Table 7. Session state machine overview (high-level view). Actual implementations may interleave command frames and batch handling.[^1][^2]
 
-
-
 ## SSH Integration Considerations
 
 Zmodem is frequently used inside interactive SSH sessions using tools such as zssh. In this model, the SSH connection is multiplexed between a remote shell and a Zmodem transfer mode by switching the remote PTY between a normal shell and a program that runs rz/sz. This allows file transfers without re-authentication or opening a separate connection.[^5]
@@ -345,20 +300,6 @@ Key considerations:
 - Binary integrity: SSH channels transport binary data faithfully; however, mid-session switching and terminal state changes can leave the terminal “upset” after a failed or interrupted transfer. Users may need to reset the terminal or press return a few times to regain a stable prompt.[^5]
 - Filter/firewall impacts: Inline filtering or sanitization that meddles with control characters (e.g., XON/XOFF, CAN) can break Zmodem’s link escaping and flow-control semantics. Since Zmodem relies on precise escape sequences and transparent carriage of control bytes, any in-line “optimization” is likely to degrade reliability.
 - Alternative tools: Many modern terminal clients and servers implement Zmodem over SSH natively, enabling drag-and-drop or menu-driven transfers without a separate wrapper. Where PTY constraints prevent Zmodem, tools like scp/sftp are recommended.[^12][^13][^14]
-
-Table 8 summarizes integration modes and pitfalls.
-
-To help operators choose an approach, Table 8 outlines common integration patterns.
-
-| Mode | Pros | Cons / Pitfalls |
-|---|---|---|
-| zssh (PTY switch) | No re-auth; interactive; leverages existing SSH | Requires 8-bit clean PTY on both ends; terminal state disruptions on abort; careful escape handling needed |
-| Terminal client with built-in Zmodem | User-friendly; no wrapper; integrated UX | Client-specific limitations; still requires 8-bit clean path and PTY |
-| scp/sftp | Standard, secure, widely supported | New connection or authentication may be required; not “inline” to an existing shell session |
-
-Table 8. SSH integration patterns and common challenges.[^5][^12][^13][^14]
-
-
 
 ## Error Handling and Recovery
 
@@ -387,8 +328,6 @@ To aid robust implementation, Table 9 lists typical recovery actions.
 
 Table 9. Error conditions and Zmodem-native recovery strategies.[^1][^2]
 
-
-
 ## Security Considerations
 
 Zmodem includes a simple challenge-response mechanism to mitigate accidental or malicious acceptance of unauthorized commands. The receiver may send ZCHALLENGE containing a random 32-bit number; the sender replies with ZACK echoing that number, proving liveness and intent. While this thwarts certain trivial Trojan-horse patterns, it does not constitute strong authentication.[^1][^2]
@@ -397,8 +336,6 @@ When command execution features (ZCOMMAND) are exposed, operators should ensure:
 
 - Explicit user consent and clear indicators when a remote side proposes to run commands.
 - A trusted channel for capability exchange and challenge-response, preferably within an authenticated SSH session where terminal logging provides an audit trail.[^1][^2]
-
-
 
 ## Implementation Notes and Debugging
 
@@ -409,8 +346,6 @@ Robust Zmodem implementations share several common practices:
 - Windowing strategies: Use ZCRCG for aggressive streaming, ZCRCQ to request periodic ZACKs (sliding window), and ZCRCW where the receiver needs to intersperse responses (e.g., overlapped I/O constraints). Choose subpacket sizes appropriate to the link (e.g., 256 bytes under ~2400 bps, 1024 bytes above ~4800 bps) to balance overhead and error recovery.[^2]
 - Hex header trailer behavior: Receivers should ignore MSB on hex encodings and treat the CR/LF/XON trailer as framing guidance rather than protected data.[^4]
 - PTY and SSH caveats: Ensure 8-bit clean operation across local and remote PTYs; if the path is not clean, expect failures or require explicit escape handling (e.g., rz -e). After aborted transfers, terminal state may require a reset.[^5]
-
-
 
 ## Appendices
 
@@ -485,23 +420,9 @@ For rapid implementation, Table D1 condenses the escape rules.
 
 Table D1. ZDLE escape and decode rules; always apply ZDLE → ZDLEE for the escape itself.[^1][^2][^4]
 
-
-
 ## References
 
 [^1]: ZMODEM Protocol Description (Chuck Forsberg, 1986). https://www.tuhs.org/Usenet/comp.sources.unix/1986-May/004372.html
 [^2]: ZMODEM Protocol Overview and Specification (b0b.com). https://b0b.com/ZMODEM.TXT
 [^3]: ZMODEM - Wikipedia. https://en.wikipedia.org/wiki/ZMODEM
 [^4]: ZMODEM Protocol (Tera Term Project Wiki). https://github.com/TeraTermProject/teraterm/wiki/ZMODEM-Protocol
-[^5]: zssh(1) — Zmodem SSH (manual page). https://man.archlinux.org/man/zssh.1.en
-[^6]: CRC-16/IBM-3740 and CRC-16/XMODEM Catalogue. https://reveng.sourceforge.io/crc-catalogue/16.htm
-[^7]: ITU-T Recommendation V.41. https://www.itu.int/rec/T-REC-V.41/en
-[^8]: Kermit Protocol Manual (Archived). https://web.archive.org/web/20230121021518/http://www.columbia.edu/kermit/ftp/e/kproto.doc
-[^9]: sz(1) — Linux man page. https://linux.die.net/man/1/sz
-[^10]: rz, rb, rz — Ubuntu manpages. https://manpages.ubuntu.com/manpages/jammy/man1/rz.1.html
-[^11]: Remote-Serial-Console-HOWTO: Xmodem, Ymodem and Zmodem. https://tldp.org/HOWTO/Remote-Serial-Console-HOWTO/upload-zmodem.html
-[^12]: ZOC: Zmodem File Transfer (SSH/Telnet client help). https://www.emtec.com/zoc/help/en/10381/zmodem-file-transfer
-[^13]: Extra! User Guide: Zmodem File Transfer. https://www.microfocus.com/documentation/extra/9-6/user-guide/zmodem-ch.htm?view=print
-[^14]: Using Zmodem with Anzio. https://www.anzio.com/resources/using-zmodem-anzio
-[^15]: YMODEM - Wikipedia. https://en.wikipedia.org/wiki/YMODEM
-[^16]: XMODEM/YMODEM Protocol Reference (Zubax Wiki). https://wiki.zubax.com/en/public/development/XMODEMYMODEM-protocol-reference
