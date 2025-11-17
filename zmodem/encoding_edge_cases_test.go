@@ -90,13 +90,20 @@ func TestZDLEEncodingEdgeCases(t *testing.T) {
 					if i+1 >= len(encoded) {
 						t.Errorf("ZDLE at end of encoded data (position %d)", i)
 					} else {
-						// Next byte should be the escaped value
-						next := encoded[i+1]
-						original := next ^ 0x40
-						if original != ZDLE && original >= 0x20 && original != 0x7F {
-							t.Errorf("ZDLE at position %d followed by %02X (original %02X) which should not need escaping",
-								i, next, original)
-						}
+					// Next byte should be the escaped value
+					next := encoded[i+1]
+					original := next ^ 0x40
+					// Check if this byte actually needs escaping:
+					// - ZDLE itself (0x18)
+					// - Control characters (< 0x20)
+					// - DEL (0x7F)
+					// - High-bit flow control: 0x8D, 0x90, 0x91, 0x93, 0xC0
+					needsEscape := original == ZDLE || original < 0x20 || original == 0x7F ||
+						original == 0x8D || original == 0x90 || original == 0x91 || original == 0x93 || original == 0xC0
+					if !needsEscape {
+						t.Errorf("ZDLE at position %d followed by %02X (original %02X) which should not need escaping",
+							i, next, original)
+					}
 					}
 				} else if b < 0x20 || b == 0x7F {
 					t.Errorf("Unescaped control character or DEL at position %d: %02X", i, b)
