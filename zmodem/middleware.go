@@ -311,9 +311,36 @@ func (z *ZModem) downstreamLoop() {
 					}
 					// Minimal RECEIVE handling
 					switch h.Kind {
+					case ZSINIT:
+						// Sender (sz) is providing ATTN sequence - parse subpacket and ACK
+						if z.log != nil && z.config != nil && z.config.DebugLevel >= LogLevelProto {
+							z.log.Printf("zmodem: ZSINIT received - parsing ATTN subpacket")
+						}
+						// Skip any trailing XON bytes from the header
+						for len(buf) > 0 && (buf[0] == 0x11 || buf[0] == 0x8A) {
+							buf = buf[1:]
+						}
+						// Parse ATTN subpacket (typically empty or just 0x00)
+						_, _, consumed, ok := ParseSubpacket(buf, false) // ATTN always uses CRC16
+						if !ok {
+							// Need more data
+							if z.log != nil && z.config != nil && z.config.DebugLevel >= LogLevelData {
+								z.log.Printf("zmodem: ZSINIT subpacket incomplete, need more data")
+							}
+							break
+						}
+						buf = buf[consumed:]
+						z.touchProgress()
+						// Send ZACK to acknowledge
+						_ = z.writeHeader(ZACK, 0, false)
+						_ = z.flushOutput()
+						if z.log != nil && z.config != nil && z.config.DebugLevel >= LogLevelProto {
+							z.log.Printf("zmodem: sent ZACK for ZSINIT")
+						}
 					case ZFILE:
 						// Begin a receive: parse metadata subpacket from remaining buffer
-						if n, err := z.beginReceive(buf); err != nil {
+						// Use CRC type from the header (ZBIN vs ZBIN32)
+						if n, err := z.beginReceive(buf, h.UseCRC32); err != nil {
 							if z.log != nil {
 								z.log.Printf("zmodem: beginReceive error: %v", err)
 							}
@@ -340,10 +367,14 @@ func (z *ZModem) downstreamLoop() {
 					case ZEOF:
 						z.finishReceive(h)
 					case ZFIN:
-						// RECEIVE side: peer requests session close; reply with "OO" and leave active mode
-						_, _ = (*z.sshOutput).Write([]byte("OO"))
+						// RECEIVE side: peer requests session close; reply with ZFIN
+						if z.log != nil && z.config != nil && z.config.DebugLevel >= LogLevelProto {
+							z.log.Printf("zmodem: ZFIN received — sending ZFIN response")
+						}
+						_ = z.sendZFIN()
 						_ = z.flushOutput()
-						z.setActive(false)
+						z.touchProgress()
+						// Stay in active mode to wait for "OO" from sender
 					}
 					continue
 				}
@@ -480,6 +511,28 @@ func (z *ZModem) downstreamLoop() {
 							}
 						}()
 					}
+				}
+				// Handle ZRQINIT: sender (`sz`) is requesting us to announce receiver capabilities
+				if h.Kind == ZRQINIT {
+					if z.log != nil && z.config != nil && z.config.DebugLevel >= LogLevelProto {
+						z.log.Printf("zmodem: ZRQINIT received — sending ZRINIT with our capabilities")
+					}
+					// Send ZRINIT HEX header with our receiver capabilities
+					// F0 (h.F[3]): CANFDX, CANOVIO, CANFC32
+					// F1 (h.F[2]): ESCCTL if needed
+					capabilities := CANFDX | CANOVIO | CANFC32
+					hResp := Header{Kind: ZRINIT}
+					hResp.F[3] = capabilities // F0
+					hResp.F[2] = 0            // F1
+					hResp.F[1] = 0            // ZP0 (buffer size, not critical)
+					hResp.F[0] = 0            // ZP1
+					pkt := hResp.EncodeHex()
+					if z.sshOutput != nil {
+						_, _ = (*z.sshOutput).Write(pkt)
+						_ = z.flushOutput()
+					}
+					z.touchProgress()
+					// Sender will follow with ZFILE; stay in active mode to receive it
 				}
 				continue
 			}
@@ -719,7 +772,12 @@ func (z *ZModem) closeSessionAfterSend(sendErr error) error {
 					z.log.Printf("zmodem: closeSessionAfterSend - received ZFIN, sending OO")
 				}
 				if z.sshOutput != nil {
-					_, _ = (*z.sshOutput).Write([]byte("OO"))
+					// Send "OO" followed by newline and carriage return to help rz exit
+					_, _ = (*z.sshOutput).Write([]byte("OO\r\n"))
+					_ = z.flushOutput()
+					// Send an extra newline to help trigger rz exit
+					time.Sleep(50 * time.Millisecond)
+					_, _ = (*z.sshOutput).Write([]byte("\n"))
 					_ = z.flushOutput()
 				}
 				return nil
@@ -754,7 +812,12 @@ func (z *ZModem) waitForFinalZFIN(st *sendState) error {
 					z.log.Printf("zmodem: received ZFIN response, sending OO")
 				}
 				if z.sshOutput != nil {
-					_, _ = (*z.sshOutput).Write([]byte("OO"))
+					// Send "OO" followed by newline and carriage return to help rz exit
+					_, _ = (*z.sshOutput).Write([]byte("OO\r\n"))
+					_ = z.flushOutput()
+					// Send an extra newline to help trigger rz exit
+					time.Sleep(50 * time.Millisecond)
+					_, _ = (*z.sshOutput).Write([]byte("\n"))
 					_ = z.flushOutput()
 				}
 				// Give a brief moment for the OO to be sent before returning

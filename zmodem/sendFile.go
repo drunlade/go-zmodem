@@ -378,21 +378,22 @@ func (z *ZModem) writeSubpacket(data []byte, endMarker byte, use32 bool) error {
 	out = append(out, zdleEncode(data)...)
 	// Per spec, subpacket terminator is sent as ZDLE followed by the endMarker (not XORed)
 	out = append(out, ZDLE, endMarker)
+	// CRC bytes are ZDLE-encoded per spec
 	var crcVal uint32
 	if use32 {
 		c := crc32z(raw)
 		crcVal = c
-		crc := []byte{byte(c >> 24), byte(c >> 16), byte(c >> 8), byte(c)}
+		// CRC32 is sent in little-endian order (LSB first)
+		crc := []byte{byte(c), byte(c >> 8), byte(c >> 16), byte(c >> 24)}
 		out = append(out, zdleEncode(crc)...)
 	} else {
 		c := crc16(raw)
 		crcVal = uint32(c)
 		crc := []byte{byte(c >> 8), byte(c)}
-		crcEncoded := zdleEncode(crc)
 		if z.log != nil && z.config != nil && z.config.DebugLevel >= LogLevelData {
-			z.log.Printf("zmodem TX subpkt: CRC16 raw=[%02X %02X] encoded=[% X]", crc[0], crc[1], crcEncoded)
+			z.log.Printf("zmodem TX subpkt: CRC16=[%02X %02X] encoded=[% X]", crc[0], crc[1], zdleEncode(crc))
 		}
-		out = append(out, crcEncoded...)
+		out = append(out, zdleEncode(crc)...)
 	}
 	if z.log != nil && z.config != nil {
 		if z.config.DebugLevel >= LogLevelData {
@@ -664,7 +665,12 @@ func (z *ZModem) finishSendClose(st *sendState) error {
 			} else if ev.kind == ZFIN {
 				// peer requests session close; reply with "OO" and leave active mode
 				if z.sshOutput != nil {
-					_, _ = (*z.sshOutput).Write([]byte("OO"))
+					// Send "OO" followed by newline and carriage return to help rz exit
+					_, _ = (*z.sshOutput).Write([]byte("OO\r\n"))
+					_ = z.flushOutput()
+					// Send an extra newline to help trigger rz exit
+					time.Sleep(50 * time.Millisecond)
+					_, _ = (*z.sshOutput).Write([]byte("\n"))
 					_ = z.flushOutput()
 				}
 				z.setActive(false)

@@ -311,6 +311,7 @@ func runInteractive(client *ssh.Client, f cliFlags, logger *log.Logger) error {
 	})
 	// OnReceiveRequest: always save to current directory.
 	zm.SetOnReceiveRequest(func(files []zmodem.File) (string, error) {
+		logger.Printf("receive request: %v", files)
 		return ".", nil
 	})
 	zm.SetOnProgress(func(progress int) { logger.Printf("zmodem progress: %d%%", progress) })

@@ -42,7 +42,8 @@ func (h *Header) EncodeBinary() []byte {
 		c := crc32z(body)
 		// ZDLE-encode body and crc
 		hdr = append(hdr, zdleEncode(body)...)
-		crc := []byte{byte(c >> 24), byte(c >> 16), byte(c >> 8), byte(c)}
+		// CRC32 is sent in little-endian order (LSB first)
+		crc := []byte{byte(c), byte(c >> 8), byte(c >> 16), byte(c >> 24)}
 		hdr = append(hdr, zdleEncode(crc)...)
 	} else {
 		c := crc16(body)
@@ -73,6 +74,7 @@ func (h *Header) EncodeHex() []byte {
 
 // DecodeBinary attempts to parse a binary header (ZBIN or ZBIN32) from input.
 // It returns the header and the number of bytes consumed, or zero if not a binary header.
+// Handles both ZDLE-encoded format (our implementation, rz) and raw format (sz).
 func DecodeBinary(in []byte) (Header, int, bool) {
 	var h Header
 	if len(in) < 3 || in[0] != ZPAD || in[1] != ZDLE {
@@ -83,24 +85,48 @@ func DecodeBinary(in []byte) (Header, int, bool) {
 		return h, 0, false
 	}
 	use32 := mode == ZBIN32
-	// Following are ZDLE-encoded: kind + 4 F bytes + crc (2 or 4 bytes)
-	// We'll decode until we have at least 5 bytes plus CRC.
 	need := 5
 	crcBytes := 2
 	if use32 {
 		crcBytes = 4
 	}
-	// decode after the prefix
+
+	// Try ZDLE-encoded format first (our encoding, rz compatibility)
 	data := zdleDecode(in[3:])
-	if len(data) < need+crcBytes {
+	if len(data) >= need+crcBytes {
+		body := data[:need]
+		crcPart := data[need : need+crcBytes]
+		// verify CRC
+		var crcMatch bool
+		if use32 {
+			calc := crc32z(body)
+			got := uint32(crcPart[0]) | uint32(crcPart[1])<<8 | uint32(crcPart[2])<<16 | uint32(crcPart[3])<<24
+			crcMatch = calc == got
+		} else {
+			calc := crc16(body)
+			got := uint16(crcPart[0])<<8 | uint16(crcPart[1])
+			crcMatch = calc == got
+		}
+		if crcMatch {
+			h.Kind = body[0]
+			copy(h.F[:], body[1:5])
+			h.UseCRC32 = use32
+			// Compute consumed bytes by re-encoding
+			consumed := 3 + len(zdleEncode(body)) + len(zdleEncode(crcPart))
+			return h, consumed, true
+		}
+	}
+
+	// Try raw format (sz sends this way)
+	if len(in) < 3+need+crcBytes {
 		return h, 0, false
 	}
-	body := data[:need]
-	crcPart := data[need : need+crcBytes]
+	body := in[3 : 3+need]
+	crcPart := in[3+need : 3+need+crcBytes]
 	// verify CRC
 	if use32 {
 		calc := crc32z(body)
-		got := uint32(crcPart[0])<<24 | uint32(crcPart[1])<<16 | uint32(crcPart[2])<<8 | uint32(crcPart[3])
+		got := uint32(crcPart[0]) | uint32(crcPart[1])<<8 | uint32(crcPart[2])<<16 | uint32(crcPart[3])<<24
 		if calc != got {
 			return h, 0, false
 		}
@@ -114,9 +140,8 @@ func DecodeBinary(in []byte) (Header, int, bool) {
 	h.Kind = body[0]
 	copy(h.F[:], body[1:5])
 	h.UseCRC32 = use32
-	// Now we need to compute how many source bytes were consumed.
-	// Prefix (3) + encoded(body+crc). We don't know encoded length directly; recompute by encoding back.
-	consumed := 3 + len(zdleEncode(body)) + len(zdleEncode(crcPart))
+	// Consumed: prefix (3) + body (5) + crc (2 or 4)
+	consumed := 3 + need + crcBytes
 	return h, consumed, true
 }
 

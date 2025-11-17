@@ -48,25 +48,27 @@ func TestSubpacketRoundtrip(t *testing.T) {
 			out = append(out, zdleEncode(tc.data)...)
 			out = append(out, ZDLE, tc.endMarker)
 
-			var expectedCRC uint32
-			if tc.use32 {
-				c := crc32z(raw)
-				expectedCRC = c
-				crc := []byte{byte(c >> 24), byte(c >> 16), byte(c >> 8), byte(c)}
-				out = append(out, zdleEncode(crc)...)
-			} else {
-				c := crc16(raw)
-				expectedCRC = uint32(c)
-				crc := []byte{byte(c >> 8), byte(c)}
-				out = append(out, zdleEncode(crc)...)
-			}
+		var expectedCRC uint32
+		if tc.use32 {
+			c := crc32z(raw)
+			expectedCRC = c
+			// CRC32 is sent in little-endian order (LSB first), ZDLE-encoded
+			crc := []byte{byte(c), byte(c >> 8), byte(c >> 16), byte(c >> 24)}
+			out = append(out, zdleEncode(crc)...)
+		} else {
+			c := crc16(raw)
+			expectedCRC = uint32(c)
+			// CRC16 is ZDLE-encoded per spec
+			crc := []byte{byte(c >> 8), byte(c)}
+			out = append(out, zdleEncode(crc)...)
+		}
 
 			t.Logf("Original data: % X", tc.data)
 			t.Logf("Encoded packet: % X", out)
 			t.Logf("Expected CRC: 0x%04X", expectedCRC)
 
-			// Decode
-			decoded, endMarker, consumed, ok := parseSubpacket(out, tc.use32)
+		// Decode
+		decoded, endMarker, consumed, ok := ParseSubpacket(out, tc.use32)
 			if !ok {
 				t.Fatalf("Failed to parse subpacket")
 			}
@@ -112,6 +114,7 @@ func TestZFileMetadataFormat(t *testing.T) {
 	out = append(out, ZDLE, ZCRCW)
 
 	c := crc16(raw)
+	// CRC is ZDLE-encoded per spec
 	crc := []byte{byte(c >> 8), byte(c)}
 	out = append(out, zdleEncode(crc)...)
 
@@ -119,7 +122,7 @@ func TestZFileMetadataFormat(t *testing.T) {
 	t.Logf("CRC16: 0x%04X (%d)", c, c)
 
 	// Try to decode it back
-	decoded, endMarker, consumed, ok := parseSubpacket(out, false)
+	decoded, endMarker, consumed, ok := ParseSubpacket(out, false)
 	if !ok {
 		t.Fatalf("Failed to parse metadata subpacket")
 	}
