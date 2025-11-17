@@ -171,26 +171,19 @@ func parseZFILEMeta(b []byte) (name string, size int64, mtime int64, mode int64,
 // ParseSubpacket attempts to parse a single data subpacket from in, verifying its CRC.
 // It returns decoded payload, endMarker, total bytes consumed from input, and ok.
 func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
-    fmt.Printf("ParseSubpacket: len(in)=%d use32=%v in=% X\n", len(in), use32, in)
     payload, end, consumedData, ok := readUntilTerminator(in)
     if !ok {
-        fmt.Printf("ParseSubpacket: readUntilTerminator failed\n")
         return nil, 0, 0, false
     }
-    fmt.Printf("ParseSubpacket: payload len=%d end=0x%02X consumedData=%d\n", len(payload), end, consumedData)
     // Extract original encoded data (everything before ZDLE+terminator)
     originalData := in[:consumedData-2]
-    fmt.Printf("ParseSubpacket: decoded payload=% X (len=%d)\n", payload, len(payload))
-    fmt.Printf("ParseSubpacket: original (encoded) data=% X (len=%d)\n", originalData, len(originalData))
     
     // Try CRC over decoded data + terminator (per spec)
     rawDecoded := append([]byte{}, payload...)
     rawDecoded = append(rawDecoded, end)
-    fmt.Printf("ParseSubpacket: CRC input (decoded+end)=% X (len=%d)\n", rawDecoded, len(rawDecoded))
     
     // Also try CRC over decoded data WITHOUT terminator (sz may do this)
     rawDecodedNoEnd := append([]byte{}, payload...)
-    fmt.Printf("ParseSubpacket: CRC input (decoded, no end)=% X (len=%d)\n", rawDecodedNoEnd, len(rawDecodedNoEnd))
     
     // Try skipping first byte of payload (sz might be sending extra byte)
     var rawDecodedSkipFirst, rawDecodedSkipFirstNoEnd []byte
@@ -198,18 +191,14 @@ func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
         rawDecodedSkipFirst = append([]byte{}, payload[1:]...)
         rawDecodedSkipFirst = append(rawDecodedSkipFirst, end)
         rawDecodedSkipFirstNoEnd = append([]byte{}, payload[1:]...)
-        fmt.Printf("ParseSubpacket: CRC input (skip1+end)=% X (len=%d)\n", rawDecodedSkipFirst, len(rawDecodedSkipFirst))
-        fmt.Printf("ParseSubpacket: CRC input (skip1, no end)=% X (len=%d)\n", rawDecodedSkipFirstNoEnd, len(rawDecodedSkipFirstNoEnd))
     }
     
     // Also try CRC over original (encoded) data + terminator (sz may do this)
     rawOriginal := append([]byte{}, originalData...)
     rawOriginal = append(rawOriginal, end)
-    fmt.Printf("ParseSubpacket: CRC input (original+end)=% X (len=%d)\n", rawOriginal, len(rawOriginal))
     
     // And try original without terminator
     rawOriginalNoEnd := append([]byte{}, originalData...)
-    fmt.Printf("ParseSubpacket: CRC input (original, no end)=% X (len=%d)\n", rawOriginalNoEnd, len(rawOriginalNoEnd))
     
     // After terminator comes CRC (2 or 4 bytes)
     // Per spec, CRC should be ZDLE-encoded, but sz sends it raw
@@ -218,17 +207,14 @@ func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
     if use32 {
         need = 4
     }
-    fmt.Printf("ParseSubpacket: reading %d CRC bytes from offset %d, remaining=% X\n", need, consumedData, in[consumedData:])
     
     // Try ZDLE-decoded CRC first (spec-compliant, used by rz)
     crcBytes, crcSrc, ok := readZDLEBytes(in[consumedData:], need)
     if ok {
-        fmt.Printf("ParseSubpacket: crcBytes=% X (ZDLE-decoded from %d source bytes)\n", crcBytes, crcSrc)
         if use32 {
             // Try both byte orders for CRC32
             gotLE := uint32(crcBytes[0]) | uint32(crcBytes[1])<<8 | uint32(crcBytes[2])<<16 | uint32(crcBytes[3])<<24
             gotBE := uint32(crcBytes[3]) | uint32(crcBytes[2])<<8 | uint32(crcBytes[1])<<16 | uint32(crcBytes[0])<<24
-            fmt.Printf("ParseSubpacket: CRC32 gotLE=0x%08X gotBE=0x%08X\n", gotLE, gotBE)
             // Try all combinations
             testCases := []struct{name string; data []byte}{
                 {"decoded+end", rawDecoded},
@@ -244,21 +230,16 @@ func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
             for _, tc := range testCases {
                 calc := crc32z(tc.data)
                 calcInv := ^calc  // Try inverted CRC
-                fmt.Printf("ParseSubpacket: CRC32 (%s) calc=0x%08X inv=0x%08X\n", tc.name, calc, calcInv)
                 if calc == gotLE || calcInv == gotLE {
-                    fmt.Printf("ParseSubpacket: SUCCESS (ZDLE CRC LE, %s), returning payload len=%d\n", tc.name, len(payload))
                     // If CRC matched with skip1, strip the first byte from payload
                     if tc.name == "skip1+end" || tc.name == "skip1 no end" {
-                        fmt.Printf("ParseSubpacket: stripping first byte from payload\n")
                         return payload[1:], end, consumedData + crcSrc, true
                     }
                     return payload, end, consumedData + crcSrc, true
                 }
                 if calc == gotBE || calcInv == gotBE {
-                    fmt.Printf("ParseSubpacket: SUCCESS (ZDLE CRC BE, %s), returning payload len=%d\n", tc.name, len(payload))
                     // If CRC matched with skip1, strip the first byte from payload
                     if tc.name == "skip1+end" || tc.name == "skip1 no end" {
-                        fmt.Printf("ParseSubpacket: stripping first byte from payload\n")
                         return payload[1:], end, consumedData + crcSrc, true
                     }
                     return payload, end, consumedData + crcSrc, true
@@ -275,9 +256,7 @@ func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
             }
             for _, tc := range testCases {
                 calc := uint32(crc16(tc.data))
-                fmt.Printf("ParseSubpacket: CRC16 (%s) calc=0x%04X got=0x%04X match=%v\n", tc.name, calc, got, calc == got)
                 if calc == got {
-                    fmt.Printf("ParseSubpacket: SUCCESS (ZDLE CRC, %s), returning payload len=%d\n", tc.name, len(payload))
                     return payload, end, consumedData + crcSrc, true
                 }
             }
@@ -286,17 +265,14 @@ func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
     
     // Try raw CRC (sz behavior)
     if len(in) < consumedData+need {
-        fmt.Printf("ParseSubpacket: not enough bytes for raw CRC\n")
         return nil, 0, 0, false
     }
     crcBytes = in[consumedData : consumedData+need]
     crcSrc = need
-    fmt.Printf("ParseSubpacket: trying raw CRC: % X\n", crcBytes)
     if use32 {
         // Try both byte orders for CRC32
         gotLE := uint32(crcBytes[0]) | uint32(crcBytes[1])<<8 | uint32(crcBytes[2])<<16 | uint32(crcBytes[3])<<24
         gotBE := uint32(crcBytes[3]) | uint32(crcBytes[2])<<8 | uint32(crcBytes[1])<<16 | uint32(crcBytes[0])<<24
-        fmt.Printf("ParseSubpacket: raw CRC32 gotLE=0x%08X gotBE=0x%08X\n", gotLE, gotBE)
         testCases := []struct{name string; data []byte}{
             {"decoded+end", rawDecoded},
             {"decoded no end", rawDecodedNoEnd},
@@ -311,21 +287,16 @@ func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
         for _, tc := range testCases {
             calc := crc32z(tc.data)
             calcInv := ^calc  // Try inverted CRC
-            fmt.Printf("ParseSubpacket: CRC32 (raw, %s) calc=0x%08X inv=0x%08X\n", tc.name, calc, calcInv)
             if calc == gotLE || calcInv == gotLE {
-                fmt.Printf("ParseSubpacket: SUCCESS (raw CRC LE, %s), returning payload len=%d\n", tc.name, len(payload))
                 // If CRC matched with skip1, strip the first byte from payload
                 if tc.name == "skip1+end" || tc.name == "skip1 no end" {
-                    fmt.Printf("ParseSubpacket: stripping first byte from payload\n")
                     return payload[1:], end, consumedData + crcSrc, true
                 }
                 return payload, end, consumedData + crcSrc, true
             }
             if calc == gotBE || calcInv == gotBE {
-                fmt.Printf("ParseSubpacket: SUCCESS (raw CRC BE, %s), returning payload len=%d\n", tc.name, len(payload))
                 // If CRC matched with skip1, strip the first byte from payload
                 if tc.name == "skip1+end" || tc.name == "skip1 no end" {
-                    fmt.Printf("ParseSubpacket: stripping first byte from payload\n")
                     return payload[1:], end, consumedData + crcSrc, true
                 }
                 return payload, end, consumedData + crcSrc, true
@@ -341,14 +312,11 @@ func ParseSubpacket(in []byte, use32 bool) ([]byte, byte, int, bool) {
         }
         for _, tc := range testCases {
             calc := crc16(tc.data)
-            fmt.Printf("ParseSubpacket: CRC16 (raw, %s) calc=0x%04X got=0x%04X match=%v\n", tc.name, calc, got, calc == got)
             if calc == got {
-                fmt.Printf("ParseSubpacket: SUCCESS (raw CRC, %s), returning payload len=%d\n", tc.name, len(payload))
                 return payload, end, consumedData + crcSrc, true
             }
         }
     }
-    fmt.Printf("ParseSubpacket: All CRC combinations failed\n")
     return nil, 0, 0, false
 }
 
