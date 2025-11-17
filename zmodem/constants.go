@@ -11,6 +11,52 @@ const (
     LogLevelData  LogLevel = 3 // Include protocol traffic and actual data, though file data should be truncated to the first 64 bytes
 )
 
+// Human-friendly names for frame kinds (for logging)
+func kindName(k byte) string {
+    switch k {
+    case ZRQINIT:
+        return "ZRQINIT"
+    case ZRINIT:
+        return "ZRINIT"
+    case ZSINIT:
+        return "ZSINIT"
+    case ZACK:
+        return "ZACK"
+    case ZFILE:
+        return "ZFILE"
+    case ZSKIP:
+        return "ZSKIP"
+    case ZNAK:
+        return "ZNAK"
+    case ZABORT:
+        return "ZABORT"
+    case ZFIN:
+        return "ZFIN"
+    case ZRPOS:
+        return "ZRPOS"
+    case ZDATA:
+        return "ZDATA"
+    case ZEOF:
+        return "ZEOF"
+    case ZFERR:
+        return "ZFERR"
+    case ZCRC:
+        return "ZCRC"
+    case ZCHALLENGE:
+        return "ZCHALLENGE"
+    case ZCOMPL:
+        return "ZCOMPL"
+    case ZFREECNT:
+        return "ZFREECNT"
+    case ZCOMMAND:
+        return "ZCOMMAND"
+    case ZSTDERR:
+        return "ZSTDERR"
+    default:
+        return "0x" // we’ll append hex elsewhere
+    }
+}
+
 // Link control characters
 const (
     ZPAD  byte = 0x2A // '*'

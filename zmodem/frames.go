@@ -126,8 +126,10 @@ func DecodeHex(in []byte) (Header, int, bool) {
 	if len(in) < 4 || !(in[0] == ZPAD && in[1] == ZPAD && in[2] == ZDLE && in[3] == ZHEX) {
 		return h, 0, false
 	}
-	// After prefix: 5 bytes (type + 4 fields) => 10 hex chars, then CRC16 => 4 hex chars, then CR LF XON
-	if len(in) < 4+10+4+3 {
+	// After prefix: 5 bytes (type + 4 fields) => 10 hex chars, then CRC16 => 4 hex chars, then trailer
+	// Trailer should be CR LF XON (3 bytes) but some implementations use CR XON (2 bytes)
+	minLen := 4 + 10 + 4 + 2 // Require at least CR + one terminator
+	if len(in) < minLen {
 		return h, 0, false
 	}
 	bodyHex := in[4 : 4+10]
@@ -148,7 +150,22 @@ func DecodeHex(in []byte) (Header, int, bool) {
 	}
 	h.Kind = body[0]
 	copy(h.F[:], body[1:5])
-	// trailer must be CR LF XON but we are lenient on MSB
-	consumed := 4 + 10 + 4 + 3
+	// Consume trailer: could be CR LF XON (3 bytes) or CR XON (2 bytes)
+	// Check for CR at position 18
+	consumed := 4 + 10 + 4 // prefix + body + crc
+	if len(in) > consumed && in[consumed] == 0x0D { // CR
+		consumed++ // consume CR
+		// Check for LF (optional)
+		if len(in) > consumed && in[consumed] == 0x0A { // LF
+			consumed++ // consume LF
+		}
+		// Check for XON (optional, could be other terminator)
+		if len(in) > consumed && (in[consumed] == 0x11 || in[consumed] == 0x8A) { // XON
+			consumed++ // consume XON
+		}
+	} else {
+		// No CR found - consume minimum expected trailer
+		consumed += 2
+	}
 	return h, consumed, true
 }

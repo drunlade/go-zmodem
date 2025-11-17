@@ -38,18 +38,23 @@ func crc32z(data []byte) uint32 {
     return crc32.ChecksumIEEE(data)
 }
 
-// ZDLE escaping: minimal rules sufficient for 8-bit clean links and control transparency.
-// We always escape ZDLE and control bytes (<0x20 or 0x7F), using ZDLE followed by (b ^ 0x40).
+// ZDLE escaping: Per ZModem spec, we must escape:
+// - ZDLE itself (0x18)
+// - All control characters (< 0x20)
+// - DEL (0x7F)
+// - Flow control chars with high bit: 0x8D (CR), 0x90 (DLE), 0x91 (XON), 0x93 (XOFF), 0xC0 (@)
+// These high-bit variants can interfere with XON/XOFF flow control.
 func zdleEncode(in []byte) []byte {
-    out := make([]byte, 0, len(in)+len(in)/8)
-    for _, b := range in {
-        if b == ZDLE || b < 0x20 || b == 0x7F {
-            out = append(out, ZDLE, b^0x40)
-        } else {
-            out = append(out, b)
-        }
-    }
-    return out
+	out := make([]byte, 0, len(in)+len(in)/8)
+	for _, b := range in {
+		if b == ZDLE || b < 0x20 || b == 0x7F ||
+			b == 0x8D || b == 0x90 || b == 0x91 || b == 0x93 || b == 0xC0 {
+			out = append(out, ZDLE, b^0x40)
+		} else {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // Reverse of zdleEncode; expects valid sequences. If stray ZDLE at end, it's ignored.
